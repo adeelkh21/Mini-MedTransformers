@@ -4,21 +4,21 @@ A lightweight implementation of three transformer architectures built from scrat
 
 ---
 
-## 🎯 Overview
+## Overview
 
 **Mini-MedTransformers** implements three distinct transformer models trained on the MedQuAD medical QA dataset:
 
-| Model | Architecture | Task | Params | Accuracy |
-|-------|---|---|---|---|
-| **MedQ** | Encoder-Only | Medical Question Classification | 1.8M | 99.36% |
-| **MedLM** | Decoder-Only | Medical Text Generation | 6.5M | Perplexity 12.1 |
-| **MedSum** | Encoder-Decoder | Medical Text Summarization | 8.8M | ROUGE-L 78.9% |
+| Model | Architecture | Task | Params |
+|-------|---|---|---|
+| **MedQ** | Encoder-Only | Medical Question Classification | 1.8M |
+| **MedLM** | Decoder-Only | Medical Text Generation | 6.5M |
+| **MedSum** | Encoder-Decoder | Medical Text Summarization | 8.8M |
 
 **Key Feature**: Built entirely from scratch with PyTorch - NO HuggingFace Transformers dependencies!
 
 ---
 
-## 📊 Dataset Preparation
+## Dataset Preparation
 
 All models use the **MedQuAD** dataset (16,407 medical QA pairs):
 
@@ -31,7 +31,7 @@ MedSum:  QA pairs with summaries (2.5K) → 2K train, 250 val, 250 test
 ```
 ---
 
-## 🏗️ Model Architectures
+## Model Architectures
 
 ### MedQ: Encoder-Only (Classification)
 ```
@@ -65,7 +65,7 @@ DECODER: Summary ← Causal Attention + Cross-Attention ← Context
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
 ```
 project/
@@ -110,13 +110,13 @@ project/
 
 ---
 
-## 💾 Pre-trained Models
+## Pre-trained Models
 
 All models are pre-trained and saved in `artifacts/`
 
 ---
 
-## 📚 Detailed Documentation
+## Detailed Documentation
 
 For comprehensive documentation, see individual model READMEs:
 
@@ -126,7 +126,7 @@ For comprehensive documentation, see individual model READMEs:
 
 ---
 
-## 🎓 Key Implementation Details
+## Key Implementation Details
 
 ### Custom Transformer Components (No External Dependencies)
 
@@ -149,7 +149,7 @@ BPE tokenizer with 10,006 medical-specific tokens
 
 ---
 
-## 🛠️ Common Tasks
+## Common Tasks
 
 ### Classify a Medical Question
 
@@ -159,7 +159,7 @@ BPE tokenizer with 10,006 medical-specific tokens
 
 ---
 
-## 📖 References
+## References
 
 1. **Vaswani et al. (2017)**: "Attention Is All You Need" - Transformer architecture
 2. **Radford et al. (2019)**: "Language Models are Unsupervised Multitask Learners" - GPT-2 / Causal attention
@@ -168,7 +168,7 @@ BPE tokenizer with 10,006 medical-specific tokens
 
 ---
 
-## 📝 License & Attribution
+## License & Attribution
 
 Built from scratch with PyTorch. Medical data from MedQuAD dataset.
 
