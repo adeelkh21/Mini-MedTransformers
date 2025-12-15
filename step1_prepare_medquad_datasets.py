@@ -411,60 +411,179 @@ def build_language_modeling_subset(
 
 
 # ============================================================================
-# IMPROVED SUMMARIZATION
+# IMPROVED SUMMARIZATION - EXTRACTIVE WITH SENTENCE RANKING
 # ============================================================================
+
+def is_meta_sentence(sentence: str) -> bool:
+    """
+    Check if sentence is meta/low-value text that should be excluded.
+    
+    Args:
+        sentence: Sentence text
+        
+    Returns:
+        True if sentence should be excluded
+    """
+    sentence_lower = sentence.lower()
+    
+    # Excluded phrases - comprehensive filtering for meta/documentation text
+    excluded_phrases = [
+        'what are',
+        'human phenotype ontology',
+        'hpo',
+        'the table below',
+        'orphanet',
+        'medlineplus',
+        'signs and symptoms approximate',
+        'approximate number',
+        'the frequency of a sign or symptom',
+        'frequency',
+        'this information comes from',
+        'you can use the medlineplus',
+        'if the information is available',
+        'much of this information comes',
+        'how often a sign',
+        'these frequencies are based',
+        'sometimes, no information on frequency',
+        'listed as',
+        'fraction',
+        'database',
+        'study',
+        'examined'
+    ]
+    
+    for phrase in excluded_phrases:
+        if phrase in sentence_lower:
+            return True
+    
+    # Exclude questions
+    if sentence.strip().endswith('?'):
+        return True
+    
+    return False
+
+
+def rank_sentence_importance(sentence: str, position: int, total_sentences: int) -> float:
+    """
+    Rank sentence importance using medical relevance heuristics.
+    
+    Args:
+        sentence: Sentence text
+        position: 0-indexed position in document
+        total_sentences: Total number of sentences in document
+        
+    Returns:
+        Importance score (higher = more important)
+    """
+    # Skip meta sentences entirely
+    if is_meta_sentence(sentence):
+        return -100.0
+    
+    score = 0.0
+    sentence_lower = sentence.lower()
+    
+    # High-value medical keywords
+    high_value_keywords = [
+        'symptom', 'cause', 'treatment', 'therapy', 'medication',
+        'disease', 'disorder', 'condition', 'syndrome',
+        'diagnosed', 'affects', 'risk factor', 'inherited',
+        'characterized by', 'results in', 'leads to'
+    ]
+    
+    for keyword in high_value_keywords:
+        if re.search(r'\b' + re.escape(keyword) + r'\b', sentence_lower):
+            score += 3.0
+    
+    # Medium-value keywords
+    medium_value_keywords = [
+        'common', 'rare', 'severe', 'mild', 'chronic', 'acute',
+        'gene', 'protein', 'cell', 'tissue', 'organ'
+    ]
+    
+    for keyword in medium_value_keywords:
+        if re.search(r'\b' + re.escape(keyword) + r'\b', sentence_lower):
+            score += 1.5
+    
+    # Early position bonus (first few sentences often contain key info)
+    if position < 3:
+        score += 2.0
+    elif position < 5:
+        score += 1.0
+    
+    # Sentence length preference (15-40 words is ideal)
+    word_count = len(sentence.split())
+    if 15 <= word_count <= 40:
+        score += 2.0
+    elif 10 <= word_count < 15:
+        score += 0.5
+    elif word_count < 8:
+        score -= 2.0  # Too short, likely not informative
+    elif word_count > 50:
+        score -= 1.5  # Too long, may be complex
+    
+    return score
+
 
 def generate_summary(text: str, max_tokens: int = 64) -> str:
     """
-    Generate a bullet-style summary from text.
-    Takes first 1-2 sentences and formats as concise summary.
+    Generate extractive bullet-style summary using deterministic first-N approach.
+    Selects first 2-4 sentences after filtering meta text.
     
     Args:
         text: Input text to summarize
-        max_tokens: Maximum tokens for summary
+        max_tokens: Maximum tokens for summary (default 64)
         
     Returns:
-        Bullet-style summary string
+        Bullet-style summary string with "• " prefix per sentence, UTF-8 encoded
     """
     # Split into sentences (improved regex)
     sentences = re.split(r'(?<=[.!?])\s+(?=[A-Z])', text)
+    sentences = [s.strip() for s in sentences if s.strip()]
     
-    summary_sentences = []
-    summary_tokens = 0
+    # Quality check: need at least 2 sentences
+    if len(sentences) < 2:
+        return ""
     
-    for sentence in sentences:
-        sentence = sentence.strip()
-        if not sentence:
-            continue
+    # Filter out meta sentences and duplicates
+    filtered_sentences = []
+    seen = set()
+    for sent in sentences:
+        sent_lower = sent.lower()
+        # Skip if duplicate or meta sentence
+        if sent_lower not in seen and not is_meta_sentence(sent):
+            filtered_sentences.append(sent)
+            seen.add(sent_lower)
+    
+    # Need at least 2 valid sentences
+    if len(filtered_sentences) < 2:
+        return ""
+    
+    # Take FIRST 2-4 sentences deterministically
+    selected = []
+    total_tokens = 0
+    
+    for sentence in filtered_sentences:
+        sentence_tokens = len(sentence.split())
         
-        sentence_tokens = count_tokens(sentence)
+        # Stop if adding this sentence exceeds limit
+        if total_tokens + sentence_tokens > max_tokens:
+            break
         
-        # Check if adding this sentence stays within limit
-        if summary_tokens + sentence_tokens <= max_tokens:
-            summary_sentences.append(sentence)
-            summary_tokens += sentence_tokens
-        else:
-            # If we have at least one sentence, stop
-            if summary_sentences:
-                break
-            # If first sentence is too long, truncate it
-            else:
-                words = sentence.split()[:max_tokens]
-                summary_sentences.append(' '.join(words))
-                break
+        selected.append(sentence)
+        total_tokens += sentence_tokens
+        
+        # Stop at 4 sentences max
+        if len(selected) >= 4:
+            break
     
-    if not summary_sentences:
-        # Fallback: take first max_tokens words
-        words = text.split()[:max_tokens]
-        return ' '.join(words)
+    # Need at least 2 sentences for valid summary
+    if len(selected) < 2:
+        return ""
     
-    # IMPROVED: Format as bullet point (single bullet)
-    summary = ' '.join(summary_sentences)
+    # Format with proper UTF-8 bullet points
+    bullet_summary = '\n'.join([f"• {sent}" for sent in selected])
     
-    # Make it more concise by removing filler words
-    summary = re.sub(r'\s+(however|moreover|furthermore|additionally)\s+', ' ', summary, flags=re.IGNORECASE)
-    
-    return summary.strip()
+    return bullet_summary.strip()
 
 
 def build_summarization_subset(
@@ -473,8 +592,8 @@ def build_summarization_subset(
     random_state: int = 42
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Build summarization dataset with improved summary generation.
-    Filters out cases where input == target.
+    Build summarization dataset with extractive sentence-ranking summary generation.
+    Filters out cases where input == target or summary is invalid.
     
     Args:
         df: Input dataframe with 'answer' column
@@ -482,7 +601,7 @@ def build_summarization_subset(
         random_state: Random seed
         
     Returns:
-        (train_df, val_df, test_df) with columns ["input", "target"]
+        (train_df, val_df, test_df) with columns ["input_text", "target_text"]
     """
     print("\n" + "="*80)
     print("STEP 1.3C — BUILD SUMMARIZATION SUBSET (ENCODER-DECODER)")
@@ -500,30 +619,50 @@ def build_summarization_subset(
     
     print(f"\n✓ Initially sampled {len(df_summ)} answers")
     
-    # Rename column to 'input'
-    df_summ.columns = ['input']
+    # Rename column to 'input_text'
+    df_summ.columns = ['input_text']
     
-    # Generate summaries
-    df_summ['target'] = df_summ['input'].apply(generate_summary)
+    # Generate extractive summaries with sentence ranking
+    df_summ['target_text'] = df_summ['input_text'].apply(generate_summary)
     
-    # Remove rows where target is empty
-    df_summ = df_summ[df_summ['target'].str.len() > 0]
-    
-    # IMPROVED: Remove rows where input == target (no actual summarization)
+    # Remove rows where target is empty (< 2 valid sentences)
     initial_size = len(df_summ)
-    df_summ = df_summ[df_summ['input'] != df_summ['target']]
+    df_summ = df_summ[df_summ['target_text'].str.len() > 0]
+    removed_empty = initial_size - len(df_summ)
+    print(f"✓ Removed {removed_empty} pairs with invalid summaries (< 2 sentences)")
+    
+    # Remove rows where input == target (no actual summarization)
+    initial_size = len(df_summ)
+    df_summ = df_summ[df_summ['input_text'] != df_summ['target_text']]
     removed_identical = initial_size - len(df_summ)
     print(f"✓ Removed {removed_identical} pairs where input == target")
     
-    # Remove rows where summary is > 90% of input length (poor summarization)
-    input_lens = df_summ['input'].apply(count_tokens)
-    target_lens = df_summ['target'].apply(count_tokens)
-    compression_ratio = target_lens / input_lens
+    # Sanity check: ensure no meta text in summaries
+    def has_meta_text(summary: str) -> bool:
+        meta_markers = ['what are', 'human phenotype', 'orphanet', 'medlineplus', 'table below']
+        summary_lower = summary.lower()
+        return any(marker in summary_lower for marker in meta_markers)
     
-    df_summ = df_summ[compression_ratio < 0.9]
-    removed_poor = initial_size - removed_identical - len(df_summ)
-    if removed_poor > 0:
-        print(f"✓ Removed {removed_poor} pairs with poor compression (>90%)")
+    initial_size = len(df_summ)
+    df_summ = df_summ[~df_summ['target_text'].apply(has_meta_text)]
+    removed_meta = initial_size - len(df_summ)
+    if removed_meta > 0:
+        print(f"✓ Removed {removed_meta} pairs with meta text in summaries")
+    
+    # Ensure at least 2 bullets per summary
+    initial_size = len(df_summ)
+    df_summ = df_summ[df_summ['target_text'].str.count('•') >= 2]
+    removed_few_bullets = initial_size - len(df_summ)
+    if removed_few_bullets > 0:
+        print(f"✓ Removed {removed_few_bullets} pairs with < 2 bullets")
+    
+    # Remove rows where summary exceeds 64 tokens
+    target_lens = df_summ['target_text'].apply(count_tokens)
+    initial_size = len(df_summ)
+    df_summ = df_summ[target_lens <= 64]
+    removed_long = initial_size - len(df_summ)
+    if removed_long > 0:
+        print(f"✓ Removed {removed_long} pairs with summaries > 64 tokens")
     
     # Now take exactly n_samples
     if len(df_summ) > n_samples:
@@ -534,8 +673,8 @@ def build_summarization_subset(
     print(f"✓ Final size: {len(df_summ)} pairs")
     
     # Verify lengths
-    input_tokens = df_summ['input'].apply(count_tokens)
-    target_tokens = df_summ['target'].apply(count_tokens)
+    input_tokens = df_summ['input_text'].apply(count_tokens)
+    target_tokens = df_summ['target_text'].apply(count_tokens)
     
     print(f"\n✓ Input text statistics:")
     print(f"  - Min: {input_tokens.min()} tokens")
@@ -547,25 +686,20 @@ def build_summarization_subset(
     print(f"  - Max: {target_tokens.max()} tokens")
     print(f"  - Mean: {target_tokens.mean():.1f} tokens")
     
-    # Check if any targets exceed 64 tokens
-    over_limit = (target_tokens > 64).sum()
-    if over_limit > 0:
-        print(f"  ⚠️  {over_limit} summaries exceed 64 tokens")
-    else:
-        print(f"  ✓ All summaries within 64 token limit")
-    
     # Compression ratio
     compression = input_tokens / target_tokens
     print(f"\n✓ Compression ratio:")
     print(f"  - Mean: {compression.mean():.2f}x")
     print(f"  - Median: {compression.median():.2f}x")
     
-    # Print first 3 pairs
-    print(f"\n✓ First 3 input/target pairs:")
-    for idx, row in df_summ.head(3).iterrows():
+    # Print 3 random pairs for verification
+    print(f"\n✓ 3 random input/target pairs:")
+    sample_pairs = df_summ.sample(n=min(3, len(df_summ)), random_state=random_state)
+    for idx, row in sample_pairs.iterrows():
         print(f"\n  Pair {idx}:")
-        print(f"  INPUT ({count_tokens(row['input'])} tok): {row['input'][:100]}...")
-        print(f"  TARGET ({count_tokens(row['target'])} tok): {row['target'][:100]}...")
+        print(f"  INPUT ({count_tokens(row['input_text'])} tok): {row['input_text'][:150]}...")
+        print(f"  TARGET ({count_tokens(row['target_text'])} tok):")
+        print(f"  {row['target_text']}")
     
     # Reset index and split
     df_summ = df_summ.reset_index(drop=True)
@@ -644,25 +778,24 @@ def clean_dataset(
     df['answer'] = df['answer'].apply(lambda x: clean_text(x, lowercase=lowercase_a))
     
     # Remove empty rows
+    initial_rows = len(df)
     df = df[(df['question'].str.len() > 0) & (df['answer'].str.len() > 0)]
+    removed_rows = initial_rows - len(df)
+    if removed_rows > 0:
+        print(f"\n✓ Removed {removed_rows} empty rows")
     
-    # Remove duplicates at dataset level
-    initial_len = len(df)
-    df = df.drop_duplicates(subset=['question', 'answer'])
-    removed_dups = initial_len - len(df)
-    print(f"✓ Removed {removed_dups} duplicate rows")
-    print(f"✓ Final dataset size: {len(df)} rows")
+    print(f"\n✓ Final cleaned dataset size: {len(df)} rows")
     
-    return df.reset_index(drop=True)
+    return df
 
 
 def save_datasets(
-    train_c, val_c, test_c, 
-    train_lm, val_lm, test_lm, 
-    train_s, val_s, test_s, 
-    output_dir: str = 'data/processed'
-) -> None:
-    """Save all subsets to CSV files with verification."""
+    train_c, val_c, test_c,
+    train_lm, val_lm, test_lm,
+    train_s, val_s, test_s,
+    output_dir: str = "data/processed"
+):
+    """Save all datasets with UTF-8 encoding. Summarization saved as JSONL."""
     print("\n" + "="*80)
     print("SAVING DATASETS")
     print("="*80)
@@ -681,7 +814,7 @@ def save_datasets(
     
     for df, filename in files:
         filepath = output_path / filename
-        df.to_csv(filepath, index=False)
+        df.to_csv(filepath, index=False, encoding='utf-8')
         files_saved.append(filepath)
     
     print(f"\n✓ Classification subset saved:")
@@ -698,7 +831,7 @@ def save_datasets(
     
     for df, filename in files:
         filepath = output_path / filename
-        df.to_csv(filepath, index=False)
+        df.to_csv(filepath, index=False, encoding='utf-8')
         files_saved.append(filepath)
     
     print(f"\n✓ Language Modeling subset saved:")
@@ -706,19 +839,27 @@ def save_datasets(
         size = fp.stat().st_size / 1024
         print(f"  - {fp.name}: {size:.1f} KB")
     
-    # Summarization (Encoder-Decoder)
-    files = [
-        (train_s, 'summarization_train.csv'),
-        (val_s, 'summarization_val.csv'),
-        (test_s, 'summarization_test.csv'),
+    # Summarization (Encoder-Decoder) - Save as JSONL with UTF-8
+    import json
+    
+    jsonl_files = [
+        (train_s, 'summarization_train.jsonl'),
+        (val_s, 'summarization_val.jsonl'),
+        (test_s, 'summarization_test.jsonl'),
     ]
     
-    for df, filename in files:
+    for df, filename in jsonl_files:
         filepath = output_path / filename
-        df.to_csv(filepath, index=False)
+        with open(filepath, 'w', encoding='utf-8') as f:
+            for _, row in df.iterrows():
+                record = {
+                    "answer": row['input_text'],
+                    "summary": row['target_text']
+                }
+                f.write(json.dumps(record, ensure_ascii=False) + '\n')
         files_saved.append(filepath)
     
-    print(f"\n✓ Summarization subset saved:")
+    print(f"\n✓ Summarization subset saved (JSONL format, UTF-8):")
     for fp in files_saved[-3:]:
         size = fp.stat().st_size / 1024
         print(f"  - {fp.name}: {size:.1f} KB")

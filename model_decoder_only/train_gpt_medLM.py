@@ -19,6 +19,7 @@ from nltk.translate.bleu_score import corpus_bleu, SmoothingFunction
 from rouge_score import rouge_scorer
 from bert_score import score as bert_score
 from sklearn.metrics import accuracy_score
+from torch.optim.lr_scheduler import LambdaLR
 
 # Add model_decoder_only to path
 sys.path.append(str(Path(__file__).parent))
@@ -43,17 +44,18 @@ from step2_tokenizer import Tokenizer
 # Model hyperparameters
 D_MODEL = 128
 NUM_HEADS = 4
-NUM_LAYERS = 2
+NUM_LAYERS = 2  # Original
 FFN_DIM = 512
 MAX_SEQ_LEN = 128
 DROPOUT = 0.1
 
 # Training hyperparameters
-BATCH_SIZE = 32
-EPOCHS = 8
-LEARNING_RATE = 3e-4
+BATCH_SIZE = 32  # Original
+EPOCHS = 16  # Extended from 8
+LEARNING_RATE = 3e-4  # Original (proven to work)
 WEIGHT_DECAY = 0.01
 GRAD_CLIP = 1.0
+WARMUP_STEPS = 200  # Light warmup
 
 # Paths
 TOKENIZER_PATH = 'artifacts/tokenizer.json'
@@ -280,12 +282,15 @@ def evaluate_generation_metrics(model, val_loader, tokenizer, device, pad_token_
     for key in rouge_scores:
         rouge_scores[key] = (rouge_scores[key] / len(references_text)) * 100
     
-    # Calculate BERTScore
+    # Calculate BERTScore (with error handling for library issues)
+    bert_score_f1 = 0.0
     if len(hypotheses_text) > 0 and len(references_text) > 0:
-        P, R, F1 = bert_score(hypotheses_text, references_text, lang='en', verbose=False, device=device)
-        bert_score_f1 = F1.mean().item() * 100
-    else:
-        bert_score_f1 = 0.0
+        try:
+            P, R, F1 = bert_score(hypotheses_text, references_text, lang='en', verbose=False, device=device)
+            bert_score_f1 = F1.mean().item() * 100
+        except Exception as e:
+            print(f"    Note: BERTScore skipped due to library issue: {type(e).__name__}")
+            bert_score_f1 = 0.0
     
     return {
         'bleu': bleu_score,
@@ -400,8 +405,10 @@ def main():
         weight_decay=WEIGHT_DECAY
     )
     
+    # No learning rate scheduler; using constant learning rate
     print(f"   ✓ Loss: CrossEntropyLoss (ignore_index={pad_token_id})")
     print(f"   ✓ Optimizer: AdamW (lr={LEARNING_RATE}, weight_decay={WEIGHT_DECAY})")
+    print(f"   ✓ Learning Rate: Constant (no scheduler)")
     print(f"   ✓ Gradient clipping: {GRAD_CLIP}")
     
     # 6. Training loop
@@ -416,13 +423,13 @@ def main():
     }
     best_val_loss = float('inf')
     
-    for epoch in range(EPOCHS):
+    for epoch in range(16):
         start_time = time.time()
         
         # Train
         train_loss, train_accuracy = train_epoch(model, train_loader, optimizer, criterion, DEVICE, pad_token_id)
         train_perplexity = calculate_perplexity(train_loss)
-        
+        # No scheduler step; constant learning rate
         # Validate
         val_loss = validate(model, val_loader, criterion, DEVICE, pad_token_id)
         val_perplexity = calculate_perplexity(val_loss)

@@ -1,36 +1,36 @@
 {
-  "accuracy": 0.875,
-  "correct": 21,
+  "accuracy": 0.5,
+  "correct": 12,
   "total": 24,
   "dropout": 0.4,
   "num_classes": 8,
   "categories": {
     "definition": {
-      "correct": 1,
+      "correct": 3,
       "total": 3
     },
     "symptom": {
-      "correct": 3,
+      "correct": 1,
       "total": 3
     },
     "treatment": {
-      "correct": 3,
+      "correct": 0,
       "total": 3
     },
     "cause": {
-      "correct": 3,
-      "total": 3
-    },
-    "diagnosis": {
-      "correct": 3,
-      "total": 3
-    },
-    "genetics": {
       "correct": 2,
       "total": 3
     },
+    "diagnosis": {
+      "correct": 0,
+      "total": 3
+    },
+    "genetics": {
+      "correct": 1,
+      "total": 3
+    },
     "risk": {
-      "correct": 3,
+      "correct": 2,
       "total": 3
     },
     "general": {
@@ -43,168 +43,168 @@
       "question": "What is hypertension?",
       "expected": "definition",
       "predicted": "definition",
-      "confidence": 0.890221118927002,
+      "confidence": 0.9564938545227051,
       "correct": true
     },
     {
       "question": "Can you explain what diabetes mellitus is?",
       "expected": "definition",
-      "predicted": "genetics",
-      "confidence": 0.6189712285995483,
-      "correct": false
+      "predicted": "definition",
+      "confidence": 0.635431170463562,
+      "correct": true
     },
     {
       "question": "What does rheumatoid arthritis mean?",
       "expected": "definition",
-      "predicted": "cause",
-      "confidence": 0.8440074920654297,
-      "correct": false
+      "predicted": "definition",
+      "confidence": 0.4752138555049896,
+      "correct": true
     },
     {
       "question": "What are the main symptoms of asthma?",
       "expected": "symptom",
       "predicted": "symptom",
-      "confidence": 0.9660337567329407,
+      "confidence": 0.9691615700721741,
       "correct": true
     },
     {
       "question": "How do I know if I have a fever?",
       "expected": "symptom",
-      "predicted": "symptom",
-      "confidence": 0.8890154957771301,
-      "correct": true
+      "predicted": "general",
+      "confidence": 0.9701380133628845,
+      "correct": false
     },
     {
       "question": "What signs should I look for in pneumonia?",
       "expected": "symptom",
-      "predicted": "symptom",
-      "confidence": 0.8270024061203003,
-      "correct": true
+      "predicted": "treatment",
+      "confidence": 0.4816313683986664,
+      "correct": false
     },
     {
       "question": "What is the best treatment for a migraine?",
       "expected": "treatment",
-      "predicted": "treatment",
-      "confidence": 0.8795010447502136,
-      "correct": true
+      "predicted": "definition",
+      "confidence": 0.5060409903526306,
+      "correct": false
     },
     {
       "question": "How can I treat a common cold?",
       "expected": "treatment",
-      "predicted": "treatment",
-      "confidence": 0.832888662815094,
-      "correct": true
+      "predicted": "general",
+      "confidence": 0.9532960653305054,
+      "correct": false
     },
     {
       "question": "What medications help with arthritis?",
       "expected": "treatment",
-      "predicted": "treatment",
-      "confidence": 0.34830009937286377,
-      "correct": true
+      "predicted": "definition",
+      "confidence": 0.6679495573043823,
+      "correct": false
     },
     {
       "question": "What causes type 2 diabetes?",
       "expected": "cause",
       "predicted": "cause",
-      "confidence": 0.9747178554534912,
+      "confidence": 0.9736729264259338,
       "correct": true
     },
     {
       "question": "Why do people get heart disease?",
       "expected": "cause",
-      "predicted": "cause",
-      "confidence": 0.9391263127326965,
-      "correct": true
+      "predicted": "general",
+      "confidence": 0.933228075504303,
+      "correct": false
     },
     {
       "question": "What causes migraines?",
       "expected": "cause",
       "predicted": "cause",
-      "confidence": 0.9766131639480591,
+      "confidence": 0.9737779498100281,
       "correct": true
     },
     {
       "question": "How is cancer diagnosed?",
       "expected": "diagnosis",
-      "predicted": "diagnosis",
-      "confidence": 0.9218016266822815,
-      "correct": true
+      "predicted": "general",
+      "confidence": 0.4482021927833557,
+      "correct": false
     },
     {
       "question": "What tests are needed to diagnose thyroid disease?",
       "expected": "diagnosis",
-      "predicted": "diagnosis",
-      "confidence": 0.9564954042434692,
-      "correct": true
+      "predicted": "genetics",
+      "confidence": 0.7740334272384644,
+      "correct": false
     },
     {
       "question": "How do doctors test for COVID-19?",
       "expected": "diagnosis",
-      "predicted": "diagnosis",
-      "confidence": 0.9275370240211487,
-      "correct": true
+      "predicted": "general",
+      "confidence": 0.9707918167114258,
+      "correct": false
     },
     {
       "question": "Is cystic fibrosis inherited?",
       "expected": "genetics",
       "predicted": "genetics",
-      "confidence": 0.9612258076667786,
+      "confidence": 0.9687185883522034,
       "correct": true
     },
     {
       "question": "Can hemophilia be genetic?",
       "expected": "genetics",
-      "predicted": "genetics",
-      "confidence": 0.8401468396186829,
-      "correct": true
+      "predicted": "general",
+      "confidence": 0.47704461216926575,
+      "correct": false
     },
     {
       "question": "Are autism spectrum disorders hereditary?",
       "expected": "genetics",
       "predicted": "treatment",
-      "confidence": 0.40499311685562134,
+      "confidence": 0.5393729209899902,
       "correct": false
     },
     {
       "question": "Who is at risk for stroke?",
       "expected": "risk",
       "predicted": "risk",
-      "confidence": 0.9760804176330566,
+      "confidence": 0.9746257662773132,
       "correct": true
     },
     {
       "question": "What populations are susceptible to malaria?",
       "expected": "risk",
-      "predicted": "risk",
-      "confidence": 0.681577742099762,
-      "correct": true
+      "predicted": "genetics",
+      "confidence": 0.8619358539581299,
+      "correct": false
     },
     {
       "question": "Who is more likely to get Alzheimer's?",
       "expected": "risk",
       "predicted": "risk",
-      "confidence": 0.905097246170044,
+      "confidence": 0.5233122110366821,
       "correct": true
     },
     {
       "question": "Tell me about health.",
       "expected": "general",
       "predicted": "general",
-      "confidence": 0.7525174617767334,
+      "confidence": 0.8051442503929138,
       "correct": true
     },
     {
       "question": "What do you know about medicine?",
       "expected": "general",
       "predicted": "general",
-      "confidence": 0.8609276413917542,
+      "confidence": 0.9507632851600647,
       "correct": true
     },
     {
       "question": "Information about hospitals?",
       "expected": "general",
       "predicted": "general",
-      "confidence": 0.9420139789581299,
+      "confidence": 0.925939679145813,
       "correct": true
     }
   ]

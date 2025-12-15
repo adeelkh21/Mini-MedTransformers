@@ -1,0 +1,11 @@
+{
+  "method": "greedy",
+  "num_samples": 277,
+  "metrics": {
+    "rouge1": 0.8442468962136664,
+    "rouge2": 0.7245080974817116,
+    "rougeL": 0.8274476914947564,
+    "bleu": 0.6470840029313388
+  },
+  "note": "Evaluated with actual autoregressive generation, not teacher forcing"
+}

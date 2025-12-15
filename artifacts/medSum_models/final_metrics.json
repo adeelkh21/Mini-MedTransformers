@@ -1,0 +1,11 @@
+{
+  "test_loss": 0.8571063776810964,
+  "test_rouge1": 0.8514823815746115,
+  "test_rouge2": 0.6951897583628821,
+  "test_rougeL": 0.7892905090899558,
+  "test_bleu": 0.6354514432554645,
+  "best_val_loss": 0.8118924746910731,
+  "best_epoch": 25,
+  "total_params": 8820502,
+  "training_time_minutes": 1.1114473223686219
+}

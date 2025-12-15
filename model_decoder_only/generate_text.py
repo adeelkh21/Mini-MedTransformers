@@ -27,7 +27,9 @@ def generate_greedy(
     tokenizer: Tokenizer,
     prompt: str,
     max_new_tokens: int = 50,
-    device: torch.device = None
+    device: torch.device = None,
+    repetition_penalty: float = 1.0,
+    no_repeat_ngram_size: int = 0
 ) -> str:
     """
     Greedy decoding: always select most likely token.
@@ -44,33 +46,34 @@ def generate_greedy(
     """
     if device is None:
         device = next(model.parameters()).device
-    
     model.eval()
-    
     # Tokenize prompt
     tokens = tokenizer.encode(prompt, add_cls=False, pad=False)
     input_ids = torch.tensor([tokens], device=device)
-    
+    generated = input_ids.clone()
     with torch.no_grad():
         for _ in range(max_new_tokens):
-            # Crop if too long
-            input_crop = input_ids if input_ids.size(1) <= model.max_seq_len else input_ids[:, -model.max_seq_len:]
-            
-            # Forward pass
+            input_crop = generated if generated.size(1) <= model.max_seq_len else generated[:, -model.max_seq_len:]
             logits = model(input_crop)
-            
-            # Get most likely next token (greedy)
-            next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
-            
-            # Append
-            input_ids = torch.cat([input_ids, next_token], dim=1)
-            
-            # Stop if EOS token (if defined)
+            logits = logits[:, -1, :]
+            # Repetition penalty
+            if repetition_penalty != 1.0:
+                for token_id in set(generated[0].tolist()):
+                    logits[0, token_id] /= repetition_penalty
+            # N-gram blocking
+            if no_repeat_ngram_size > 0 and generated.size(1) >= no_repeat_ngram_size:
+                ngram = tuple(generated[0, -no_repeat_ngram_size+1:].tolist())
+                ngrams = set()
+                for i in range(generated.size(1) - no_repeat_ngram_size + 1):
+                    ngrams.add(tuple(generated[0, i:i+no_repeat_ngram_size].tolist()))
+                for token_id in range(logits.size(-1)):
+                    if ngram + (token_id,) in ngrams:
+                        logits[0, token_id] = float('-inf')
+            next_token = logits.argmax(dim=-1, keepdim=True)
+            generated = torch.cat([generated, next_token], dim=1)
             if hasattr(tokenizer, 'eos_id') and next_token.item() == tokenizer.eos_id:
                 break
-    
-    # Decode
-    generated_tokens = input_ids[0].cpu().tolist()
+    generated_tokens = generated[0].cpu().tolist()
     return tokenizer.decode(generated_tokens)
 
 
@@ -81,7 +84,9 @@ def generate_top_k(
     max_new_tokens: int = 50,
     temperature: float = 1.0,
     top_k: int = 50,
-    device: torch.device = None
+    device: torch.device = None,
+    repetition_penalty: float = 1.0,
+    no_repeat_ngram_size: int = 0
 ) -> str:
     """
     Top-k sampling: sample from k most likely tokens.
@@ -105,17 +110,35 @@ def generate_top_k(
     tokens = tokenizer.encode(prompt, add_cls=False, pad=False)
     input_ids = torch.tensor([tokens], device=device)
     
-    # Use model's built-in generation
-    output_ids = model.generate(
-        input_ids,
-        max_new_tokens=max_new_tokens,
-        temperature=temperature,
-        top_k=top_k,
-        pad_token_id=tokenizer.pad_id
-    )
-    
-    # Decode
-    generated_tokens = output_ids[0].cpu().tolist()
+    model.eval()
+    generated = input_ids.clone()
+    with torch.no_grad():
+        for _ in range(max_new_tokens):
+            input_crop = generated if generated.size(1) <= model.max_seq_len else generated[:, -model.max_seq_len:]
+            logits = model(input_crop)[:, -1, :]
+            # Repetition penalty
+            if repetition_penalty != 1.0:
+                for token_id in set(generated[0].tolist()):
+                    logits[0, token_id] /= repetition_penalty
+            # N-gram blocking
+            if no_repeat_ngram_size > 0 and generated.size(1) >= no_repeat_ngram_size:
+                ngram = tuple(generated[0, -no_repeat_ngram_size+1:].tolist())
+                ngrams = set()
+                for i in range(generated.size(1) - no_repeat_ngram_size + 1):
+                    ngrams.add(tuple(generated[0, i:i+no_repeat_ngram_size].tolist()))
+                for token_id in range(logits.size(-1)):
+                    if ngram + (token_id,) in ngrams:
+                        logits[0, token_id] = float('-inf')
+            logits = logits / temperature
+            topk = min(top_k, logits.size(-1))
+            topk_logits, topk_indices = torch.topk(logits, topk)
+            probs = torch.softmax(topk_logits, dim=-1)
+            next_token = topk_indices[0, torch.multinomial(probs, 1)]
+            next_token = next_token.view(1, 1)
+            generated = torch.cat([generated, next_token], dim=1)
+            if hasattr(tokenizer, 'eos_id') and next_token.item() == tokenizer.eos_id:
+                break
+    generated_tokens = generated[0].cpu().tolist()
     return tokenizer.decode(generated_tokens)
 
 
@@ -126,7 +149,9 @@ def generate_nucleus(
     max_new_tokens: int = 50,
     temperature: float = 1.0,
     top_p: float = 0.9,
-    device: torch.device = None
+    device: torch.device = None,
+    repetition_penalty: float = 1.0,
+    no_repeat_ngram_size: int = 0
 ) -> str:
     """
     Nucleus (top-p) sampling: sample from smallest set with cumulative probability > p.
@@ -152,39 +177,40 @@ def generate_nucleus(
     tokens = tokenizer.encode(prompt, add_cls=False, pad=False)
     input_ids = torch.tensor([tokens], device=device)
     
+    model.eval()
+    generated = input_ids.clone()
     with torch.no_grad():
         for _ in range(max_new_tokens):
-            # Crop if too long
-            input_crop = input_ids if input_ids.size(1) <= model.max_seq_len else input_ids[:, -model.max_seq_len:]
-            
-            # Forward pass
-            logits = model(input_crop)[:, -1, :] / temperature
-            
-            # Sort by probability
+            input_crop = generated if generated.size(1) <= model.max_seq_len else generated[:, -model.max_seq_len:]
+            logits = model(input_crop)[:, -1, :]
+            # Repetition penalty
+            if repetition_penalty != 1.0:
+                for token_id in set(generated[0].tolist()):
+                    logits[0, token_id] /= repetition_penalty
+            # N-gram blocking
+            if no_repeat_ngram_size > 0 and generated.size(1) >= no_repeat_ngram_size:
+                ngram = tuple(generated[0, -no_repeat_ngram_size+1:].tolist())
+                ngrams = set()
+                for i in range(generated.size(1) - no_repeat_ngram_size + 1):
+                    ngrams.add(tuple(generated[0, i:i+no_repeat_ngram_size].tolist()))
+                for token_id in range(logits.size(-1)):
+                    if ngram + (token_id,) in ngrams:
+                        logits[0, token_id] = float('-inf')
+            logits = logits / temperature
             probs = torch.softmax(logits, dim=-1)
             sorted_probs, sorted_indices = torch.sort(probs, descending=True, dim=-1)
-            
-            # Compute cumulative probabilities
             cumsum_probs = torch.cumsum(sorted_probs, dim=-1)
-            
-            # Remove tokens with cumulative probability > top_p
             sorted_indices_to_remove = cumsum_probs > top_p
             sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
             sorted_indices_to_remove[..., 0] = 0
-            
-            # Set filtered logits to -inf
             indices_to_remove = sorted_indices[sorted_indices_to_remove]
             logits[0, indices_to_remove] = float('-inf')
-            
-            # Sample
             probs = torch.softmax(logits, dim=-1)
             next_token = torch.multinomial(probs, num_samples=1)
-            
-            # Append
-            input_ids = torch.cat([input_ids, next_token], dim=1)
-    
-    # Decode
-    generated_tokens = input_ids[0].cpu().tolist()
+            generated = torch.cat([generated, next_token], dim=1)
+            if hasattr(tokenizer, 'eos_id') and next_token.item() == tokenizer.eos_id:
+                break
+    generated_tokens = generated[0].cpu().tolist()
     return tokenizer.decode(generated_tokens)
 
 
@@ -230,25 +256,38 @@ def demo_generation():
         "Symptoms may include"
     ]
     
+    import argparse
+    parser = argparse.ArgumentParser(description="MiniGPT-MedLM Generation Demo")
+    parser.add_argument('--max_new_tokens', type=int, default=30, help='Number of tokens to generate')
+    parser.add_argument('--temperature', type=float, default=1.0, help='Sampling temperature')
+    parser.add_argument('--top_k', type=int, default=50, help='Top-k for sampling')
+    parser.add_argument('--top_p', type=float, default=0.9, help='Top-p for nucleus sampling')
+    parser.add_argument('--repetition_penalty', type=float, default=1.2, help='Repetition penalty (>1.0 discourages repeats)')
+    parser.add_argument('--no_repeat_ngram_size', type=int, default=3, help='No repeat n-gram size (0 disables)')
+    args = parser.parse_args()
+    print(f"\n[INFO] Generation settings: max_new_tokens={args.max_new_tokens}, temperature={args.temperature}, top_k={args.top_k}, top_p={args.top_p}, repetition_penalty={args.repetition_penalty}, no_repeat_ngram_size={args.no_repeat_ngram_size}")
     # Generate with different strategies
     for prompt in prompts:
         print("\n" + "="*80)
         print(f"PROMPT: \"{prompt}\"")
         print("="*80)
-        
         # Greedy
         print("\n[GREEDY DECODING]")
-        text_greedy = generate_greedy(model, tokenizer, prompt, max_new_tokens=30, device=device)
+        text_greedy = generate_greedy(
+            model, tokenizer, prompt, max_new_tokens=args.max_new_tokens, device=device,
+            repetition_penalty=args.repetition_penalty, no_repeat_ngram_size=args.no_repeat_ngram_size)
         print(text_greedy)
-        
-        # Top-k (temperature=0.8)
-        print("\n[TOP-K SAMPLING (k=50, temp=0.8)]")
-        text_topk = generate_top_k(model, tokenizer, prompt, max_new_tokens=30, temperature=0.8, top_k=50, device=device)
+        # Top-k
+        print(f"\n[TOP-K SAMPLING (k={args.top_k}, temp={args.temperature})]")
+        text_topk = generate_top_k(
+            model, tokenizer, prompt, max_new_tokens=args.max_new_tokens, temperature=args.temperature, top_k=args.top_k, device=device,
+            repetition_penalty=args.repetition_penalty, no_repeat_ngram_size=args.no_repeat_ngram_size)
         print(text_topk)
-        
-        # Nucleus (top-p=0.9)
-        print("\n[NUCLEUS SAMPLING (p=0.9, temp=1.0)]")
-        text_nucleus = generate_nucleus(model, tokenizer, prompt, max_new_tokens=30, temperature=1.0, top_p=0.9, device=device)
+        # Nucleus
+        print(f"\n[NUCLEUS SAMPLING (p={args.top_p}, temp={args.temperature})]")
+        text_nucleus = generate_nucleus(
+            model, tokenizer, prompt, max_new_tokens=args.max_new_tokens, temperature=args.temperature, top_p=args.top_p, device=device,
+            repetition_penalty=args.repetition_penalty, no_repeat_ngram_size=args.no_repeat_ngram_size)
         print(text_nucleus)
     
     print("\n" + "="*80)
