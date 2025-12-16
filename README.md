@@ -136,16 +136,16 @@ BPE tokenizer with 10,006 medical-specific tokens
 
 ---
 
-## Project Status
+## Project Summary
 
-### ✅ Phase 1: Model Development (Complete)
+### Phase 1: Model Development 
 
 All three transformer models trained and validated on MedQuAD:
 - **MedQ**: 99.36% classification accuracy
 - **MedLM**: 12.1 perplexity on language modeling
 - **MedSum**: 78.9% ROUGE-L on summarization
 
-### ✅ Phase 2: Web Application (Complete)
+### Phase 2: Web Application
 
 Full-stack FastAPI backend + Next.js frontend deployed:
 - 3 responsive tabs for each model
