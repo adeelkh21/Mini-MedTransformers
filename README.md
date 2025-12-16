@@ -65,98 +65,13 @@ DECODER: Summary ← Causal Attention + Cross-Attention ← Context
 
 ---
 
-## Project Structure
 
-```
-project/
-├── PHASE 1: MODEL DEVELOPMENT
-│   ├── step1_prepare_medquad_datasets.py    # Dataset preparation
-│   ├── step2_tokenizer.py                    # BPE tokenizer (10K vocab)
-│   ├── step3_core_transformer.py             # Shared transformer components
-│   │
-│   ├── model_encoder_only/                   # MedQ: Classification
-│   │   ├── README.md
-│   │   ├── step5_train_model_MedQ.py
-│   │   └── step6_validate_custom_questions_MedQ.py
-│   │
-│   ├── model_decoder_only/                   # MedLM: Generation
-│   │   ├── README.md
-│   │   ├── train_gpt_medLM.py
-│   │   └── gpt_model.py
-│   │
-│   └── model_t5/                             # MedSum: Summarization
-│       ├── README.md
-│       ├── train_t5_medsum.py
-│       └── minit5_model.py
-│
-├── PHASE 2: WEB APPLICATION
-│   ├── backend/
-│   │   ├── main.py                           # FastAPI app entry point
-│   │   ├── requirements.txt
-│   │   ├── README.md
-│   │   ├── models/
-│   │   │   └── service.py                    # Model inference services
-│   │   ├── schemas/
-│   │   │   └── requests.py                   # Pydantic request/response models
-│   │   ├── utils/
-│   │   │   ├── tokenizer.py
-│   │   │   └── core_transformer.py
-│   │   └── model_defs/                       # Model definitions
-│   │       ├── medq.py
-│   │       ├── medlm/
-│   │       └── medsum/
-│   │
-│   └── frontend/
-│       ├── app/
-│       │   ├── page.tsx                      # Main page with 3 tabs
-│       │   ├── layout.tsx
-│       │   └── globals.css
-│       ├── components/
-│       │   ├── MedQTab.tsx                   # Classification tab
-│       │   ├── MedLMTab.tsx                  # Generation tab
-│       │   ├── MedSumTab.tsx                 # Summarization tab
-│       │   ├── ModelTabs.tsx                 # Tab container
-│       │   └── ui/                           # shadcn/ui components
-│       ├── lib/
-│       │   └── api.ts                        # API client
-│       ├── package.json
-│       ├── tsconfig.json
-│       └── README.md
-│
-├── data/
-│   ├── medquad.csv
-│   └── processed/
-│       ├── classification_*.csv              # MedQ datasets
-│       ├── lm_*.csv                          # MedLM datasets
-│       └── summarization_*.jsonl             # MedSum datasets
-│
-└── artifacts/
-    ├── tokenizer.json
-    ├── medQ_models/
-    ├── medLM_models/
-    └── medSum_models/
-```
-
----
-
-## Quick Start - Phase 2: Web Application
+## Web Application
 
 
-## Backend API Endpoints
+### Frontend Features
 
-| Endpoint | Method | Description | Input |
-|----------|--------|---|---|
-| `/api/classify` | POST | MedQ: Classify medical question | `{"text": "..."}` |
-| `/api/generate` | POST | MedLM: Generate medical text | `{"prompt": "...", "max_tokens": 50}` |
-| `/api/summarize` | POST | MedSum: Summarize medical text | `{"text": "...", "max_length": 64}` |
-| `/api/health` | GET | Health check + model status | — |
-| `/api/models` | GET | List available models | — |
-
----
-
-## Frontend Features
-
-### 3 Tabs
+#### 3 Tabs
 
 **Tab 1: MedQ - Medical Question Classification**
 - Input: Medical question text
