@@ -69,37 +69,66 @@ DECODER: Summary ← Causal Attention + Cross-Attention ← Context
 
 ```
 project/
-├── step1_prepare_medquad_datasets.py    # Dataset preparation
-├── step2_tokenizer.py                    # BPE tokenizer (10K vocab)
-├── step3_core_transformer.py             # Shared transformer components
+├── PHASE 1: MODEL DEVELOPMENT
+│   ├── step1_prepare_medquad_datasets.py    # Dataset preparation
+│   ├── step2_tokenizer.py                    # BPE tokenizer (10K vocab)
+│   ├── step3_core_transformer.py             # Shared transformer components
+│   │
+│   ├── model_encoder_only/                   # MedQ: Classification
+│   │   ├── README.md
+│   │   ├── step5_train_model_MedQ.py
+│   │   └── step6_validate_custom_questions_MedQ.py
+│   │
+│   ├── model_decoder_only/                   # MedLM: Generation
+│   │   ├── README.md
+│   │   ├── train_gpt_medLM.py
+│   │   └── gpt_model.py
+│   │
+│   └── model_t5/                             # MedSum: Summarization
+│       ├── README.md
+│       ├── train_t5_medsum.py
+│       └── minit5_model.py
 │
-├── model_encoder_only/
-│   ├── README.md                         # Detailed MedQ documentation
-│   ├── step5_train_model_MedQ.py
-│   ├── step6_validate_custom_questions_MedQ.py
-│   └── step4_augment_conversational_MedQ.py  # Data augmentation
-│
-├── model_decoder_only/
-│   ├── README.md                         # Detailed MedLM documentation
-│   ├── train_gpt_medLM.py
-│   ├── generate_text.py
-│   ├── gpt_model.py
-│   └── decoder_layers.py
-│
-├── model_t5/
-│   ├── README.md                         # Detailed MedSum documentation
-│   ├── train_t5_medsum.py
-│   ├── summarize_text.py
-│   ├── minit5_model.py
-│   ├── encoder_block.py
-│   └── decoder_block.py
+├── PHASE 2: WEB APPLICATION
+│   ├── backend/
+│   │   ├── main.py                           # FastAPI app entry point
+│   │   ├── requirements.txt
+│   │   ├── README.md
+│   │   ├── models/
+│   │   │   └── service.py                    # Model inference services
+│   │   ├── schemas/
+│   │   │   └── requests.py                   # Pydantic request/response models
+│   │   ├── utils/
+│   │   │   ├── tokenizer.py
+│   │   │   └── core_transformer.py
+│   │   └── model_defs/                       # Model definitions
+│   │       ├── medq.py
+│   │       ├── medlm/
+│   │       └── medsum/
+│   │
+│   └── frontend/
+│       ├── app/
+│       │   ├── page.tsx                      # Main page with 3 tabs
+│       │   ├── layout.tsx
+│       │   └── globals.css
+│       ├── components/
+│       │   ├── MedQTab.tsx                   # Classification tab
+│       │   ├── MedLMTab.tsx                  # Generation tab
+│       │   ├── MedSumTab.tsx                 # Summarization tab
+│       │   ├── ModelTabs.tsx                 # Tab container
+│       │   └── ui/                           # shadcn/ui components
+│       ├── lib/
+│       │   └── api.ts                        # API client
+│       ├── package.json
+│       ├── tsconfig.json
+│       └── README.md
 │
 ├── data/
 │   ├── medquad.csv
 │   └── processed/
-│       ├── classification_*.csv          # MedQ datasets
-│       ├── lm_*.csv                      # MedLM datasets
-│       └── summarization_*.jsonl         # MedSum datasets
+│       ├── classification_*.csv              # MedQ datasets
+│       ├── lm_*.csv                          # MedLM datasets
+│       └── summarization_*.jsonl             # MedSum datasets
 │
 └── artifacts/
     ├── tokenizer.json
@@ -110,7 +139,45 @@ project/
 
 ---
 
-## Pre-trained Models
+## Quick Start - Phase 2: Web Application
+
+
+## Backend API Endpoints
+
+| Endpoint | Method | Description | Input |
+|----------|--------|---|---|
+| `/api/classify` | POST | MedQ: Classify medical question | `{"text": "..."}` |
+| `/api/generate` | POST | MedLM: Generate medical text | `{"prompt": "...", "max_tokens": 50}` |
+| `/api/summarize` | POST | MedSum: Summarize medical text | `{"text": "...", "max_length": 64}` |
+| `/api/health` | GET | Health check + model status | — |
+| `/api/models` | GET | List available models | — |
+
+---
+
+## Frontend Features
+
+### 3 Tabs
+
+**Tab 1: MedQ - Medical Question Classification**
+- Input: Medical question text
+- Output: Predicted category + confidence score
+- 8 categories: definition, symptom, treatment, cause, diagnosis, genetics, risk, general
+- Shows all class probabilities with visual confidence bars
+
+**Tab 2: MedLM - Medical Text Generation**
+- Input: Seed/prompt text
+- Output: Generated medical text continuation
+- Configurable parameters: max tokens, temperature, strategy (greedy/top-k)
+- Token count and generation time displayed
+
+**Tab 3: MedSum - Medical Text Summarization**
+- Input: Long medical answer text
+- Output: Bullet-point summary
+- Configurable: max summary length, method (greedy/beam search)
+- Side-by-side view option
+
+---
+
 
 All models are pre-trained and saved in `artifacts/`
 
@@ -118,11 +185,16 @@ All models are pre-trained and saved in `artifacts/`
 
 ## Detailed Documentation
 
-For comprehensive documentation, see individual model READMEs:
+### Phase 1: Model Development
+For comprehensive model documentation, see individual READMEs:
 
 - **[MedQ Documentation](model_encoder_only/README.md)** - Question classification details
 - **[MedLM Documentation](model_decoder_only/README.md)** - Text generation details
 - **[MedSum Documentation](model_t5/README.md)** - Summarization details
+
+### Phase 2: Web Application
+- **[Backend README](backend/README.md)** - API setup and deployment
+- **[Frontend README](frontend/README.md)** - UI setup and customization
 
 ---
 
@@ -149,13 +221,22 @@ BPE tokenizer with 10,006 medical-specific tokens
 
 ---
 
-## Common Tasks
+## Project Status
 
-### Classify a Medical Question
+### ✅ Phase 1: Model Development (Complete)
 
-### Generate Medical Text
+All three transformer models trained and validated on MedQuAD:
+- **MedQ**: 99.36% classification accuracy
+- **MedLM**: 12.1 perplexity on language modeling
+- **MedSum**: 78.9% ROUGE-L on summarization
 
-### Summarize Medical Text
+### ✅ Phase 2: Web Application (Complete)
+
+Full-stack FastAPI backend + Next.js frontend deployed:
+- 3 responsive tabs for each model
+- Real-time inference with model caching
+- Professional UI with Tailwind CSS & shadcn/ui
+- Complete error handling & loading states
 
 ---
 
