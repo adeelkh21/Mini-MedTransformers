@@ -5,9 +5,11 @@
 **MedSum** is a medical text summarization model built on a custom-implemented **MiniT5** encoder-decoder transformer architecture. It generates abstractive bullet-point summaries from medical answer paragraphs, supporting information condensation and quick medical reference.
 
 This model is part of the **Mini-MedTransformers** project, which implements three distinct transformer-based architectures from scratch using only PyTorch:
-- **MedQ (Encoder-Only)**: Medical question classification
-- **MedLM (Decoder-Only)**: Medical text generation
-- **MedSum (Encoder-Decoder)**: Medical text summarization
+- **MedQ (Encoder-Only)**: Medical question classification (BERT-style)
+- **MedLM (Decoder-Only)**: Medical text generation (GPT-style)
+- **MedSum (Encoder-Decoder)**: Medical text summarization (T5-style)
+
+> **Implementation Note**: This is a fully custom transformer implementation with no dependencies on HuggingFace Transformers or pre-trained models. All components (attention, embeddings, layers, masks) are built from scratch using PyTorch primitives.
 
 ---
 
@@ -165,23 +167,30 @@ Output: Summary logits for each position
 | Embedding Dimension (`d_model`) | 128 | Hidden state size |
 | Feed-Forward Dimension (`d_ff`) | 512 | 4× expansion in FFN |
 | Number of Attention Heads | 4 | Multi-head attention |
-| Attention Head Dimension | 32 | 128/4 |
+| Attention Head Dimension (`d_k`) | 32 | 128/4 = 32 dims per head |
 | Encoder Layers | 2 | Bidirectional processing |
 | Decoder Layers | 2 | Autoregressive generation |
 | Max Encoder Sequence Length | 128 tokens | Input length limit |
 | Max Decoder Sequence Length | 64 tokens | Summary length limit |
 | Dropout Rate | 0.1 | Light regularization |
+| Positional Encoding | Sinusoidal | Fixed, non-learnable |
+| Layer Normalization | Pre-norm (T5 style) | Before attention/FFN |
+| Activation Function | GELU | Gaussian Error Linear Unit |
 | **Total Parameters** | **~8.8M** | Largest in Mini-MedTransformers |
 
 ### Key Design Choices
 
 1. **Encoder-Decoder Architecture**: Ideal for sequence-to-sequence tasks (abstractive summarization)
-2. **Shared Embeddings**: Reduces parameters, improves learning from shared vocabulary
+2. **Shared Embeddings**: Reduces parameters (~10M tokens × 128 dims shared), improves learning from shared vocabulary
 3. **2 Encoder + 2 Decoder Layers**: Balance between expressiveness and efficiency
-4. **Causal Masking in Decoder**: Ensures autoregressive generation (token only sees past)
-5. **Cross-Attention**: Allows decoder to focus on relevant parts of input
-6. **Higher FFN Dimension (512)**: Better feature extraction for abstractive summarization
-7. **Larger Model (~8.8M)**: Most complex architecture, handles generation + compression
+4. **Pre-Norm Layer Normalization**: Applies normalization before attention/FFN (T5 style), stabilizes training
+5. **Causal Masking in Decoder**: Ensures autoregressive generation (token only sees past)
+6. **Cross-Attention**: Allows decoder to focus on relevant parts of encoder output using Query from decoder, Key/Value from encoder
+7. **Scaled Dot-Product Attention**: Divides by √d_k = √32 ≈ 5.66 to prevent softmax saturation
+8. **Higher FFN Dimension (512)**: 4× expansion provides better feature extraction for abstractive summarization
+9. **GELU Activation**: Smooth, probabilistic activation (vs ReLU) commonly used in modern transformers
+10. **Sinusoidal Positional Encoding**: Fixed positional embeddings allow extrapolation to unseen sequence lengths
+11. **Larger Model (~8.8M)**: Most complex architecture, handles generation + compression
 
 ---
 
@@ -462,10 +471,11 @@ optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
 ### Tokenization
 
 **Custom BPE Tokenizer** (`../../step2_tokenizer.py`):
-- Byte-Pair Encoding (BPE) algorithm
+- Byte-Pair Encoding (BPE) algorithm trained on medical corpus
 - Medical vocabulary with domain-specific terms
 - Vocabulary size: 10,006 tokens
 - Special tokens: `[CLS]`, `[SEP]`, `[PAD]`, `[UNK]`, `[BOS]`, `[EOS]`
+- Shared between encoder and decoder
 
 **Tokenization Example**:
 ```python
@@ -475,52 +485,97 @@ tokens = tokenizer.encode(text, add_cls=False, pad=True)
 # Output: [3412, 2034, 1029, 5623, 4521, 0, 0, ..., 0]  (128 tokens total)
 ```
 
-### Self-Attention Mechanism (Encoder)
+### Multi-Head Self-Attention (Encoder)
 
 **Bidirectional Self-Attention**:
-```
-Query, Key, Value = Linear projections of input
-Attention(Q, K, V) = softmax(QK^T / √d_k) * V
+```python
+# For each head: compute Q, K, V from input
+Q = W_q(x)  # [batch, seq_len, d_model] -> [batch, num_heads, seq_len, d_k]
+K = W_k(x)
+V = W_v(x)
+
+# Scaled dot-product attention
+attention_scores = (Q @ K.T) / √d_k  # [batch, num_heads, seq_len, seq_len]
+attention_weights = softmax(attention_scores + mask)  # Apply padding mask
+context = attention_weights @ V  # [batch, num_heads, seq_len, d_k]
+
+# Concatenate heads and project
+output = W_o(concat(context))  # [batch, seq_len, d_model]
 ```
 
-Each position can attend to all positions (no masking).
+- Each position can attend to all positions (no causal masking)
+- 4 heads, each with d_k = 32 dimensions
+- Scaling factor: 1/√32 ≈ 0.177
 
 ### Cross-Attention Mechanism (Decoder)
 
 **Decoder attends to Encoder**:
-```
-Query: Decoder state
-Key, Value: Encoder outputs
-CrossAttention(Q_dec, K_enc, V_enc) = softmax(Q_dec * K_enc^T / √d_k) * V_enc
+```python
+# Query from decoder, Key/Value from encoder outputs
+Q = W_q(decoder_state)     # [batch, tgt_len, d_model]
+K = W_k(encoder_output)    # [batch, src_len, d_model]
+V = W_v(encoder_output)    # [batch, src_len, d_model]
+
+# Attention over encoder
+attention_scores = (Q @ K.T) / √d_k  # [batch, num_heads, tgt_len, src_len]
+attention_weights = softmax(attention_scores + src_mask)
+output = attention_weights @ V  # [batch, num_heads, tgt_len, d_k]
 ```
 
-Allows decoder to focus on relevant encoder information.
+- Allows decoder to focus on relevant parts of input document
+- Uses encoder padding mask to avoid attending to padding tokens
 
 ### Causal Masking (Decoder Self-Attention)
 
 **Prevents Future Access**:
-```
-Position i can only attend to positions 0...i (not i+1, i+2, ...)
+```python
+# Position i can only attend to positions 0...i (not i+1, i+2, ...)
+# Implemented using upper triangular matrix of -inf values
 
-Causal Mask (seq_len=4):
-     0  1  2  3
-0 [  0 -∞ -∞ -∞ ]
-1 [  0  0 -∞ -∞ ]
-2 [  0  0  0 -∞ ]
-3 [  0  0  0  0 ]
+def create_causal_mask(seq_len):
+    # Create upper triangular matrix
+    mask = torch.triu(torch.ones(seq_len, seq_len), diagonal=1)
+    mask = mask.masked_fill(mask == 1, float('-inf'))
+    return mask
+
+# Example for seq_len=4:
+#      0    1    2    3
+# 0 [  0  -∞  -∞  -∞ ]   # token 0 only sees itself
+# 1 [  0   0  -∞  -∞ ]   # token 1 sees 0,1
+# 2 [  0   0   0  -∞ ]   # token 2 sees 0,1,2
+# 3 [  0   0   0   0 ]   # token 3 sees all
 ```
+
+- Ensures autoregressive generation (left-to-right)
+- Added to attention scores before softmax
+- Combined with padding mask if needed
 
 ### Positional Encoding
 
 **Sinusoidal Positional Encoding** (Vaswani et al., 2017):
-```
-PE(pos, 2i)   = sin(pos / 10000^(2i/d_model))
-PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
+```python
+# Fixed positional embeddings added to token embeddings
+def create_positional_encoding(max_seq_len, d_model):
+    pe = torch.zeros(max_seq_len, d_model)
+    position = torch.arange(0, max_seq_len).unsqueeze(1)
+    div_term = torch.exp(torch.arange(0, d_model, 2) * 
+                         -(math.log(10000.0) / d_model))
+    
+    pe[:, 0::2] = torch.sin(position * div_term)  # Even indices
+    pe[:, 1::2] = torch.cos(position * div_term)  # Odd indices
+    return pe
+
+# Formula:
+# PE(pos, 2i)   = sin(pos / 10000^(2i/d_model))
+# PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
 ```
 
+**Properties**:
 - Fixed (non-learnable) embeddings
-- Allows extrapolation to longer sequences
-- Different max lengths for encoder (128) and decoder (64)
+- Allows extrapolation to longer sequences than seen during training
+- Different max lengths: encoder (128 tokens), decoder (64 tokens)
+- Added directly to token embeddings before first layer
+- Each dimension has different frequency (lower dims = lower frequency)
 
 ---
 
@@ -528,82 +583,202 @@ PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
 
 ### 1. Greedy Decoding
 
-**Concept**: Always select token with highest probability
+**Concept**: Always select token with highest probability at each step
 
 **Algorithm**:
-```
-output = [BOS]
-for i in range(max_length):
-    logits = model(encoder_output, output)
-    next_token = argmax(logits[:, -1, :])
-    output.append(next_token)
-    if next_token == EOS: break
-return output
+```python
+def greedy_decode(model, encoder_input_ids, tokenizer, max_length=64):
+    # Encode input
+    encoder_output = model.encode(encoder_input_ids, src_mask)
+    
+    # Start with [BOS] token
+    output = [tokenizer.token_to_id('[BOS]')]
+    
+    for i in range(max_length):
+        # Decode current sequence
+        decoder_input = torch.tensor([output])
+        logits = model.decode(decoder_input, encoder_output, tgt_mask, src_mask)
+        
+        # Greedy selection: argmax of last position
+        next_token = logits[0, -1, :].argmax(dim=-1).item()
+        output.append(next_token)
+        
+        # Stop if [EOS] generated
+        if next_token == tokenizer.token_to_id('[EOS]'):
+            break
+    
+    return output
 ```
 
 **Pros**: 
 - Fast (single forward pass per step)
 - Deterministic
-- Suitable for faster inference
+- Low memory usage
+- Suitable for real-time inference
 
 **Cons**: 
 - Can get stuck in suboptimal loops
-- Often produces shorter summaries
+- No exploration of alternative paths
+- Often produces shorter, safer summaries
 
 ### 2. Beam Search
 
-**Concept**: Keep top-K hypothesis sequences, expand best ones
+**Concept**: Keep top-K hypothesis sequences, expand best ones at each step
 
 **Algorithm**:
-```
-hypotheses = [[BOS]]  # K hypotheses
-for i in range(max_length):
-    candidates = []
-    for hyp in hypotheses:
-        logits = model(encoder_output, hyp)
-        for token_id in top_k(logits[:, -1, :], k=num_beams):
-            new_hyp = hyp + [token_id]
-            score = log_prob(token_id) + length_penalty_bonus
-            candidates.append((score, new_hyp))
-    hypotheses = top_k(candidates, k=num_beams)
-return best_hypothesis
+```python
+def beam_search_decode(model, encoder_input_ids, num_beams=3, 
+                       length_penalty=0.6, max_length=64):
+    # Encode input
+    encoder_output = model.encode(encoder_input_ids, src_mask)
+    
+    # Initialize with [BOS]
+    hypotheses = [([tokenizer.token_to_id('[BOS]')], 0.0)]  # (sequence, score)
+    
+    for i in range(max_length):
+        candidates = []
+        
+        for hyp, score in hypotheses:
+            if hyp[-1] == tokenizer.token_to_id('[EOS]'):
+                candidates.append((hyp, score))  # Keep completed sequences
+                continue
+            
+            # Get logits for current hypothesis
+            logits = model.decode(torch.tensor([hyp]), encoder_output, ...)
+            log_probs = F.log_softmax(logits[0, -1, :], dim=-1)
+            
+            # Expand with top-K tokens
+            top_k_probs, top_k_ids = log_probs.topk(num_beams)
+            
+            for prob, token_id in zip(top_k_probs, top_k_ids):
+                new_hyp = hyp + [token_id.item()]
+                new_score = score + prob.item()
+                
+                # Apply length penalty: score / (length ^ alpha)
+                normalized_score = new_score / (len(new_hyp) ** length_penalty)
+                candidates.append((new_hyp, normalized_score))
+        
+        # Keep top num_beams hypotheses
+        hypotheses = sorted(candidates, key=lambda x: x[1], reverse=True)[:num_beams]
+        
+        # Stop if all beams have [EOS]
+        if all(h[-1] == tokenizer.token_to_id('[EOS]') for h, _ in hypotheses):
+            break
+    
+    # Return best hypothesis
+    return hypotheses[0][0]
 ```
 
 **Pros**: 
-- Explores multiple sequences
-- Better quality summaries
-- Configurable search space
+- Explores multiple sequences simultaneously
+- Better quality summaries than greedy
+- Configurable search space (num_beams)
+- Length penalty prevents bias toward shorter outputs
 
 **Cons**: 
-- Slower (multiple forward passes per step)
-- More memory intensive
+- Slower (num_beams × forward passes per step)
+- More memory intensive (stores multiple hypotheses)
 
 **Parameters**:
-- `num_beams`: Number of beams (3-5 recommended)
-- `length_penalty`: Adjust for longer/shorter outputs
+- `num_beams`: Number of parallel hypotheses (3-5 recommended for quality/speed balance)
+- `length_penalty`: α in score/(length^α). Higher values prefer longer outputs (0.6-1.0 typical)
 
 ### 3. Top-K Sampling
 
-**Concept**: Sample from top-K most likely tokens
+**Concept**: Sample randomly from top-K most likely tokens
+
+**Algorithm**:
+```python
+def top_k_decode(model, encoder_input_ids, top_k=40, 
+                 temperature=0.9, max_length=64):
+    encoder_output = model.encode(encoder_input_ids, src_mask)
+    output = [tokenizer.token_to_id('[BOS]')]
+    
+    for i in range(max_length):
+        logits = model.decode(torch.tensor([output]), encoder_output, ...)
+        
+        # Apply temperature scaling
+        logits = logits[0, -1, :] / temperature
+        
+        # Get top-K tokens
+        top_k_probs, top_k_ids = logits.softmax(dim=-1).topk(top_k)
+        
+        # Sample from top-K distribution
+        next_token = top_k_ids[torch.multinomial(top_k_probs, 1)].item()
+        output.append(next_token)
+        
+        if next_token == tokenizer.token_to_id('[EOS]'):
+            break
+    
+    return output
+```
 
 **Pros**: 
-- Diverse outputs
+- Diverse outputs (different each run)
 - Avoids very unlikely tokens
+- Good for creative generation
 
 **Cons**: 
+- Non-deterministic
 - Sometimes selects uncommon words
 - Less stable than beam search
 
+**Parameters**:
+- `top_k`: Number of candidates (30-50 typical)
+- `temperature`: Controls randomness (0.7-1.0). Lower = more focused, Higher = more diverse
+
 ### 4. Nucleus Sampling (Top-P)
 
-**Concept**: Sample from nucleus containing top cumulative probability
+**Concept**: Sample from smallest set of tokens whose cumulative probability exceeds threshold p
+
+**Algorithm**:
+```python
+def nucleus_decode(model, encoder_input_ids, top_p=0.9, 
+                   temperature=0.9, max_length=64):
+    encoder_output = model.encode(encoder_input_ids, src_mask)
+    output = [tokenizer.token_to_id('[BOS]')]
+    
+    for i in range(max_length):
+        logits = model.decode(torch.tensor([output]), encoder_output, ...)
+        logits = logits[0, -1, :] / temperature
+        probs = logits.softmax(dim=-1)
+        
+        # Sort probabilities
+        sorted_probs, sorted_ids = probs.sort(descending=True)
+        cumulative_probs = sorted_probs.cumsum(dim=-1)
+        
+        # Find nucleus (cumulative prob > top_p)
+        nucleus_mask = cumulative_probs <= top_p
+        nucleus_mask[0] = True  # Always keep top token
+        
+        # Filter and renormalize
+        nucleus_probs = sorted_probs[nucleus_mask]
+        nucleus_ids = sorted_ids[nucleus_mask]
+        nucleus_probs = nucleus_probs / nucleus_probs.sum()
+        
+        # Sample
+        next_token = nucleus_ids[torch.multinomial(nucleus_probs, 1)].item()
+        output.append(next_token)
+        
+        if next_token == tokenizer.token_to_id('[EOS]'):
+            break
+    
+    return output
+```
 
 **Pros**: 
 - Adaptive to model confidence
-- Maintains diversity
+- Maintains diversity while filtering tail
+- More stable than top-k
+- Good for natural-sounding output
 
 **Cons**: 
 - Requires careful threshold tuning
+- Non-deterministic
+
+**Parameters**:
+- `top_p`: Cumulative probability threshold (0.9-0.95 typical)
+- `temperature`: Randomness control (0.7-1.0)
 
 ---
 
@@ -628,54 +803,87 @@ return best_hypothesis
 
 ```
 project/
-├── model_t5/
-│   ├── README.md                    # This file
-│   ├── train_t5_medsum.py          # Training script
-│   ├── summarize_text.py            # Summarization/generation
-│   ├── minit5_model.py              # MiniT5 architecture
-│   ├── encoder_block.py             # Encoder layers
-│   ├── decoder_block.py             # Decoder layers
-│   ├── masks.py                     # Attention masks
-│   ├── utils_seq2seq.py             # Utilities & dataset
-│   ├── evaluate_realistic.py        # Evaluation on real data
-│   ├── tests_t5_model.py            # Unit tests
-│   └── MedSum(Encoder-Decoder)README.md # Original
-├── step1_prepare_medquad_datasets.py # Dataset preparation
-├── step2_tokenizer.py                # BPE tokenizer
-├── step3_core_transformer.py         # Shared components
+├── model_t5/                        # MedSum (Encoder-Decoder)
+│   ├── README.md                    # This file - comprehensive documentation
+│   ├── train_t5_medsum.py          # Training script for MiniT5-MedSum
+│   ├── summarize_text.py            # Text summarization with trained model
+│   ├── evaluate_realistic.py        # Realistic evaluation metrics
+│   ├── tests_t5_model.py            # Unit tests for all components
+│   │
+│   ├── minit5_model.py              # Complete MiniT5 architecture
+│   ├── encoder_block.py             # Encoder: MultiHeadSelfAttention, FFN, EncoderBlock, Encoder
+│   ├── decoder_block.py             # Decoder: Causal attention, Cross-attention, FFN, DecoderBlock, Decoder  
+│   ├── masks.py                     # Mask utilities: padding, causal, combined masks
+│   └── utils_seq2seq.py             # Dataset class, training utilities, decoding strategies
+│
+├── step1_prepare_medquad_datasets.py # Dataset preparation pipeline
+├── step2_tokenizer.py                # BPE tokenizer training
+├── step3_core_transformer.py         # Shared components (embeddings, positional encoding)
+│
 ├── data/
-│   ├── medquad.csv                   # Raw dataset
+│   ├── medquad.csv                   # Raw MedQuAD dataset
 │   └── processed/
 │       ├── summarization_train.jsonl # Training pairs (~2K)
 │       ├── summarization_val.jsonl   # Validation pairs (~250)
 │       └── summarization_test.jsonl  # Test pairs (~250)
+│
 └── artifacts/
-    ├── tokenizer.json                # Pre-trained tokenizer
+    ├── tokenizer.json                # Pre-trained BPE tokenizer (10,006 vocab)
+    ├── vocab.txt                     # Human-readable vocabulary
     └── medSum_models/
-        ├── minit5_medSum.pt          # Best model weights
+        ├── minit5_medSum.pt          # Best model checkpoint
         ├── training_history.json     # Epoch-by-epoch metrics
-        ├── final_metrics.json        # Test set results
-        └── training_curves.png       # Visualization
+        ├── final_metrics.json        # Test set evaluation
+        ├── realistic_metrics.json    # Real-world evaluation
+        └── training_curves.png       # Loss and ROUGE visualization
 ```
 
 ---
 
 ## References & Citations
 
-1. **Vaswani et al. (2017)**: "Attention Is All You Need"
-   - Transformer architecture, multi-head attention, positional encoding
+### Core Papers
 
-2. **Raffel et al. (2019)**: "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer"
-   - T5 architecture, encoder-decoder design, unified text-to-text framework
+1. **Vaswani et al. (2017)**: ["Attention Is All You Need"](https://arxiv.org/abs/1706.03762)
+   - Original transformer architecture
+   - Multi-head attention mechanism
+   - Positional encoding
+   - Scaled dot-product attention
 
-3. **Lin et al. (2004)**: "ROUGE: A Package for Automatic Evaluation of Summaries"
-   - ROUGE metric definitions and calculations
+2. **Raffel et al. (2019)**: ["Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer (T5)"](https://arxiv.org/abs/1910.10683)
+   - T5 architecture
+   - Encoder-decoder design for text-to-text tasks
+   - Pre-norm layer normalization
+   - Unified text-to-text framework
 
-4. **Papineni et al. (2002)**: "BLEU: a Method for Automatic Evaluation of Machine Translation"
-   - BLEU metric for generation quality
+### Evaluation Metrics
+
+3. **Lin (2004)**: ["ROUGE: A Package for Automatic Evaluation of Summaries"](https://aclanthology.org/W04-1013/)
+   - ROUGE-N (unigram/bigram overlap)
+   - ROUGE-L (longest common subsequence)
+   - Recall-oriented summarization metrics
+
+4. **Papineni et al. (2002)**: ["BLEU: a Method for Automatic Evaluation of Machine Translation"](https://aclanthology.org/P02-1040/)
+   - N-gram precision metric
+   - Brevity penalty
+   - Machine translation evaluation
+
+### Dataset
 
 5. **MedQuAD Dataset** (Abacha & Demner-Fushman, 2019)
-   - Medical question answering dataset with 16,407 QA pairs
+   - [Medical Question Answering Dataset](https://github.com/abachaa/Medical-Question-Answer-Datasets)
+   - 16,407 medical QA pairs from trusted sources
+   - Used for training, validation, and testing
+
+### Implementation Details
+
+6. **Sennrich et al. (2016)**: ["Neural Machine Translation of Rare Words with Subword Units"](https://arxiv.org/abs/1508.07909)
+   - Byte-Pair Encoding (BPE) algorithm
+   - Subword tokenization
+
+7. **Hendrycks & Gimpel (2016)**: ["Gaussian Error Linear Units (GELUs)"](https://arxiv.org/abs/1606.08415)
+   - GELU activation function
+   - Used in feed-forward networks
 
 ---
 
@@ -748,6 +956,66 @@ Traditionally used for translation
 ---
 
 
+---
+
+## Frequently Asked Questions (FAQ)
+
+### Q: Why not use HuggingFace Transformers?
+**A:** This is an educational project demonstrating transformer internals from scratch. Building components manually (attention, masking, layer norm) provides deep understanding of how encoder-decoder architectures work. All code uses only PyTorch primitives.
+
+### Q: How does this compare to full-scale T5?
+**A:** 
+- **T5-Small**: 60M parameters, 6 encoder + 6 decoder layers, d_model=512
+- **MiniT5-MedSum**: 8.8M parameters, 2 encoder + 2 decoder layers, d_model=128
+- Our model is ~7× smaller but achieves competitive ROUGE scores on medical domain through domain-specific training.
+
+### Q: Can I use this for other summarization tasks?
+**A:** Yes! You can retrain on different datasets by:
+1. Preparing data in JSONL format: `{"input": "text to summarize", "summary": "target summary"}`
+2. Training with `train_t5_medsum.py`
+3. Adjusting hyperparameters based on dataset size and complexity
+
+### Q: What's the difference between encoder-only (BERT) and encoder-decoder (T5)?
+**A:**
+- **Encoder-only (MedQ/BERT)**: Best for classification, understanding tasks. Bidirectional attention.
+- **Encoder-decoder (MedSum/T5)**: Best for generation, seq2seq tasks (summarization, translation). Encoder compresses, decoder generates.
+- **Decoder-only (MedLM/GPT)**: Best for open-ended generation. Causal (left-to-right) attention only.
+
+### Q: Why shared embeddings between encoder and decoder?
+**A:** Reduces parameters significantly (~1.3M saved for 10K vocab × 128 dims) and helps model learn consistent token representations across both components.
+
+### Q: What's the training time?
+**A:** 
+- **GPU (CUDA)**: ~40-50 minutes for 30 epochs
+- **CPU**: ~2-3 hours for 30 epochs
+- Batch size 16, ~2,000 training samples
+
+### Q: How do I improve summarization quality?
+**A:**
+1. **More data**: Scale to 10K+ examples if available
+2. **Larger model**: Increase d_model (128→256), num_layers (2→4)
+3. **Better decoding**: Use beam search (num_beams=5) instead of greedy
+4. **Fine-tuning**: Adjust learning rate, warmup schedule
+5. **Domain adaptation**: Include more diverse medical texts
+
+---
+
 **Project Status**: ✅ Completed and Production-Ready
 
-Last Updated: December 2025
+**Last Updated**: December 2025
+
+**Author**: Mini-MedTransformers Project
+
+**License**: Educational Use
+
+---
+
+## Quick Start Checklist
+
+- [ ] Install PyTorch: `pip install torch`
+- [ ] Verify data files exist in `data/processed/`
+- [ ] Check tokenizer exists: `artifacts/tokenizer.json`
+- [ ] Run tests: `python model_t5/tests_t5_model.py`
+- [ ] Train model: `python model_t5/train_t5_medsum.py`
+- [ ] Generate summaries: `python model_t5/summarize_text.py`
+- [ ] Evaluate: `python model_t5/evaluate_realistic.py`

@@ -28,7 +28,6 @@ data/temp/
 *.bin
 *.safetensors
 *.zip
-artifacts/
 
 # Logs and outputs
 *.log
@@ -42,6 +41,3 @@ Thumbs.db
 # Large files
 *.pkl
 *.pickle
-*.h5
-*.onnx
-data/processed/
