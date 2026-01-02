@@ -2,169 +2,87 @@
 
 A lightweight implementation of three transformer architectures built from scratch using PyTorch for medical NLP tasks.
 
----
-
 ## Overview
 
-**Mini-MedTransformers** implements three distinct transformer models trained on the MedQuAD medical QA dataset:
+**Mini-MedTransformers** provides three domain-specific models trained on MedQuAD (16,407 medical QA pairs):
 
-| Model | Architecture | Task | Params |
+| Model | Architecture | Task | Parameters |
 |-------|---|---|---|
-| **MedQ** | Encoder-Only | Medical Question Classification | 1.8M |
-| **MedLM** | Decoder-Only | Medical Text Generation | 6.5M |
-| **MedSum** | Encoder-Decoder | Medical Text Summarization | 8.8M |
+| **MedQ** | Encoder-Only | Question Classification | 1.8M |
+| **MedLM** | Decoder-Only | Text Generation | 6.5M |
+| **MedSum** | Encoder-Decoder | Text Summarization | 8.8M |
 
-**Key Feature**: Built entirely from scratch with PyTorch - NO HuggingFace Transformers dependencies!
+**Key Feature**: Built entirely from scratch with PyTorch—no external transformer dependencies.
 
----
+## Workflow Diagram
 
-## Dataset Preparation
+![Workflow Diagram](workflow%20diagram.jpg)
 
-All models use the **MedQuAD** dataset (16,407 medical QA pairs):
 
-```
-Step 1: Data Cleaning & Classification
-        ↓
-MedQ:    8-class question classification → 11.5K train, 2K val, 3K test
-MedLM:   Medical answers (50K sentences) → 35K train, 10.6K test  
-MedSum:  QA pairs with summaries (2.5K) → 2K train, 250 val, 250 test
-```
----
 
-## Model Architectures
+## Models
 
-### MedQ: Encoder-Only (Classification)
-```
-Input → Embedding + PositionalEncoding 
-      → 2× EncoderLayers (Multi-Head Attention, FFN)
-      → CLS Token Extraction
-      → Linear Classifier (8 classes)
-```
-- **Hyperparameters**: d_model=128, heads=4, layers=2
-- **Training**: 10 epochs, batch_size=20, lr=5e-5
+### MedQ: Encoder-Only Classification
+- **Architecture**: 2 encoder layers with multi-head attention
+- **Config**: d_model=128, heads=4, ffn_dim=256
 - **Results**: 99.36% validation accuracy
 
-### MedLM: Decoder-Only (Generation)
-```
-Input → Embedding + PositionalEncoding
-     → 2× DecoderLayers (Causal Attention, FFN)
-     → Language Modeling Head
-```
-- **Hyperparameters**: d_model=128, heads=4, layers=2, ffn_dim=512
-- **Training**: 16 epochs, batch_size=32, lr=3e-4
-- **Results**: Perplexity 12.1, ROUGE-L 22.4%, BERTScore 45.8%
+### MedLM: Decoder-Only Generation
+- **Architecture**: 2 decoder layers with causal attention
+- **Config**: d_model=128, heads=4, ffn_dim=512
+- **Results**: Perplexity 12.1, ROUGE-L 22.4%
 
-### MedSum: Encoder-Decoder (Summarization)
-```
-ENCODER: Answer → Bidirectional Attention → Context
-DECODER: Summary ← Causal Attention + Cross-Attention ← Context
-```
-- **Hyperparameters**: d_model=128, heads=4, enc_layers=2, dec_layers=2, ffn_dim=512
-- **Training**: 30 epochs, batch_size=16, lr=5e-4 (warmup + cosine decay)
+### MedSum: Encoder-Decoder Summarization
+- **Architecture**: 2 encoder + 2 decoder layers with cross-attention
+- **Config**: d_model=128, heads=4, ffn_dim=512
 - **Results**: ROUGE-L 78.9%, ROUGE-1 85.1%, BLEU 63.5%
 
----
+
+## API Endpoints
+
+All models are served via FastAPI:
+
+- `GET /api/health` — Service status
+- `POST /api/classify` — MedQ question classification
+- `POST /api/generate` — MedLM text generation
+- `POST /api/summarize` — MedSum summarization
+
+**Example request**:
+```bash
+curl -X POST http://localhost:8000/api/classify \
+  -H "Content-Type: application/json" \
+  -d '{"text": "What are symptoms of diabetes?"}'
+```
+
+## Web Interface
+
+A Next.js frontend with three interactive tabs:
+
+- **Tab 1: Classification** — Predict question category with confidence scores
+- **Tab 2: Generation** — Generate medical text with configurable parameters
+- **Tab 3: Summarization** — Create concise summaries with adjustable length
+
+All models are pre-trained and loaded from `artifacts/`.
+
+## Architecture Details
+
+### Core Components
+
+- **Token Embeddings**: Scaled by √d_model for stable training
+- **Positional Encoding**: Sinusoidal, fixed encoding up to 128 positions
+- **Multi-Head Attention**: 4 heads, d_k=32, bidirectional in encoders
+- **Causal Attention**: Decoder masks future positions
+- **Feed-Forward Networks**: 128→512→128 with GELU activation
+- **Residual Connections + Layer Normalization**: Pre-norm architecture
+- **Masking**: Padding masks, causal masks, cross-attention masks
+
+### Pre-trained Models
+
+Models are saved in `artifacts/`:
+- `tokenizer.json` — BPE tokenizer with 10,006 medical tokens
+- `medQ_models/miniBERT_medQ_best.pt` — Question classifier
+- `medLM_models/miniGPT_medLM.pt` — Text generator
+- `medSum_models/minit5_medSum.pt` — Summarizer
 
 
-## Web Application
-
-
-### Frontend Features
-
-#### 3 Tabs
-
-**Tab 1: MedQ - Medical Question Classification**
-- Input: Medical question text
-- Output: Predicted category + confidence score
-- 8 categories: definition, symptom, treatment, cause, diagnosis, genetics, risk, general
-- Shows all class probabilities with visual confidence bars
-
-**Tab 2: MedLM - Medical Text Generation**
-- Input: Seed/prompt text
-- Output: Generated medical text continuation
-- Configurable parameters: max tokens, temperature, strategy (greedy/top-k)
-- Token count and generation time displayed
-
-**Tab 3: MedSum - Medical Text Summarization**
-- Input: Long medical answer text
-- Output: Bullet-point summary
-- Configurable: max summary length, method (greedy/beam search)
-- Side-by-side view option
-
----
-
-
-All models are pre-trained and saved in `artifacts/`
-
----
-
-## Detailed Documentation
-
-### Phase 1: Model Development
-For comprehensive model documentation, see individual READMEs:
-
-- **[MedQ Documentation](model_encoder_only/README.md)** - Question classification details
-- **[MedLM Documentation](model_decoder_only/README.md)** - Text generation details
-- **[MedSum Documentation](model_t5/README.md)** - Summarization details
-
-### Phase 2: Web Application
-- **[Backend README](backend/README.md)** - API setup and deployment
-- **[Frontend README](frontend/README.md)** - UI setup and customization
-
----
-
-## Key Implementation Details
-
-### Custom Transformer Components (No External Dependencies)
-
-Built from scratch in `step3_core_transformer.py`:
-- Token Embeddings (scaled by √d_model)
-- Sinusoidal Positional Encoding
-- Multi-Head Self-Attention
-- Feed-Forward Networks (GELU activation)
-- Residual Connections & Layer Normalization
-
-### Medical Domain Tokenizer
-
-BPE tokenizer with 10,006 medical-specific tokens
-
-### Masking Strategies
-
-- **Padding Mask**: Ignores [PAD] tokens in attention
-- **Causal Mask**: Decoder only attends to past positions
-- **Cross-Attention Mask**: Decoder-encoder attention
-
----
-
-## Project Summary
-
-### Phase 1: Model Development 
-
-All three transformer models trained and validated on MedQuAD:
-- **MedQ**: 99.36% classification accuracy
-- **MedLM**: 12.1 perplexity on language modeling
-- **MedSum**: 78.9% ROUGE-L on summarization
-
-### Phase 2: Web Application
-
-Full-stack FastAPI backend + Next.js frontend deployed:
-- 3 responsive tabs for each model
-- Real-time inference with model caching
-- Professional UI with Tailwind CSS & shadcn/ui
-- Complete error handling & loading states
-
----
-
-## References
-
-1. **Vaswani et al. (2017)**: "Attention Is All You Need" - Transformer architecture
-2. **Radford et al. (2019)**: "Language Models are Unsupervised Multitask Learners" - GPT-2 / Causal attention
-3. **Raffel et al. (2019)**: "Exploring the Limits of Transfer Learning with T5" - T5 / Encoder-Decoder
-4. **MedQuAD Dataset** (Abacha & Demner-Fushman, 2019) - Medical QA data source
-
----
-
-## License & Attribution
-
-Built from scratch with PyTorch. Medical data from MedQuAD dataset.
 
